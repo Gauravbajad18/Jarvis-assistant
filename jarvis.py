@@ -1,5 +1,6 @@
 import os, re, shutil, subprocess, sys, time, webbrowser
 from urllib.parse import quote_plus
+from urllib.request import Request, urlopen
 
 import sounddevice as sd
 import speech_recognition as sr
@@ -120,6 +121,25 @@ def make_notes(topic):
         speak("I could not make the notes")
 
 
+def play(song):
+    search_url = SEARCH["youtube"] + quote_plus(song)
+    try:
+        request = Request(search_url, headers={"User-Agent": "Mozilla/5.0"})
+        with urlopen(request, timeout=10) as response:
+            page = response.read().decode("utf-8", "ignore")
+        # The first video listed in the search results
+        found = re.search(r'"videoRenderer":\{"videoId":"([\w-]{11})"', page)
+    except OSError as e:
+        print("Could not reach YouTube:", e)
+        found = None
+    if found:
+        speak("Playing " + song)
+        webbrowser.open("https://www.youtube.com/watch?v=" + found.group(1))
+    else:
+        speak("Here are the search results for " + song)
+        webbrowser.open(search_url)
+
+
 def code(name):
     path = os.path.join(PROJECTS, os.path.basename(name))
     os.makedirs(path, exist_ok=True)
@@ -217,8 +237,7 @@ def run(text):
         code(rest)
     elif action == "play" and rest:
         song = re.sub(r"\s+(in|on)\s+youtube$", "", rest, flags=re.IGNORECASE)
-        speak("Searching YouTube for " + song)
-        webbrowser.open(SEARCH["youtube"] + quote_plus(song))
+        play(song)
     elif action in SEARCH and rest:
         webbrowser.open(SEARCH[action] + quote_plus(rest))
     elif action == "ask" and rest:
