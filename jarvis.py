@@ -6,7 +6,24 @@ import speech_recognition as sr
 from google import genai
 from google.genai import types
 
-APPS = {"notepad": "notepad", "calculator": "calc", "paint": "mspaint"}
+APPS = {
+    "notepad": "notepad",
+    "calculator": "calc",
+    "paint": "mspaint",
+    "chrome": "chrome",
+}
+# Where "open <name>" looks for your files and folders
+HOME = os.path.expanduser("~")
+SEARCH_DIRS = [os.path.join(base, folder)
+               for base in (HOME, os.path.join(HOME, "OneDrive"))
+               for folder in ("Desktop", "Documents", "Downloads",
+                              "Pictures", "Music", "Videos", "JarvisProjects")]
+SKIP_DIRS = {"node_modules", "__pycache__", "venv", "env"}
+CODE_FILES = {".py", ".java", ".c", ".cpp", ".h", ".js", ".ts", ".html",
+              ".css", ".sql", ".json", ".md", ".ipynb"}
+# Only these open directly. Anything else is just shown in its folder.
+SAFE_FILES = {".pdf", ".txt", ".docx", ".doc", ".pptx", ".ppt", ".xlsx",
+              ".xls", ".csv", ".jpg", ".jpeg", ".png", ".mp3", ".mp4", ".mkv"}
 PROJECTS = os.path.expanduser(r"~\JarvisProjects")
 SEARCH = {
     "google": "https://www.google.com/search?q=",
@@ -77,15 +94,113 @@ def ask(question):
                 return
 
 
+def make_notes(topic):
+    topic = topic.strip(" .!?")
+    print("Making notes on", topic, "...")
+    prompt = ("Write short study notes for a first-year computer engineering "
+              "student on: " + topic + ". Include a definition, key points, "
+              "one example and 3 practice questions.")
+    try:
+        text = client.models.generate_content(
+            model="gemini-3.6-flash", contents=prompt).text
+        if not text:
+            print("The AI returned nothing. Try again.")
+            return
+        folder = os.path.join(HOME, "Documents", "JarvisNotes")
+        os.makedirs(folder, exist_ok=True)
+        name = re.sub(r"[^\w\- ]", "", topic).strip()[:50] or "notes"
+        path = os.path.join(folder, name + ".md")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(text + "\n\n")
+        print("Saved:", path)
+        speak("Notes saved")
+        open_path(path)
+    except Exception as e:
+        print("Could not make notes:", e)
+        speak("I could not make the notes")
+
+
 def code(name):
     path = os.path.join(PROJECTS, os.path.basename(name))
     os.makedirs(path, exist_ok=True)
+    open_path(path)
+
+
+def simplify(name):
+    return re.sub(r"[\W_]+", "", name.lower())
+
+
+def find_items(name):
+    # "dot" lets you say "main dot py"
+    wanted = simplify(re.sub(r"\s+dot\s+", ".", name, flags=re.IGNORECASE))
+    exact, partial = [], []
+    if not wanted:
+        return []
+    for top in SEARCH_DIRS:
+        for root, dirs, files in os.walk(top):
+            dirs[:] = [d for d in dirs
+                       if d not in SKIP_DIRS and not d.startswith(".")]
+            for item in dirs + files:
+                full = simplify(item)
+                stem = simplify(os.path.splitext(item)[0])
+                if wanted in (full, stem):
+                    exact.append(os.path.join(root, item))
+                elif wanted in full:
+                    partial.append(os.path.join(root, item))
+    return exact or partial
+
+
+def open_path(path):
+    ext = os.path.splitext(path)[1].lower()
     vscode = shutil.which("code")
-    if vscode:
-        subprocess.Popen([vscode, path])
-    else:
-        print("VS Code not found. Opening the folder.")
+    if os.path.isdir(path) or ext in CODE_FILES:
+        if vscode:
+            subprocess.Popen([vscode, path])
+        elif os.path.isdir(path):
+            os.startfile(path)
+        else:
+            print("VS Code not found.")
+    elif ext in SAFE_FILES:
         os.startfile(path)
+    else:
+        print("For safety I won't run this file. Opening its folder.")
+        os.startfile(os.path.dirname(path))
+
+
+def open_item(name):
+    key = name.lower().strip(" .!?")
+    key = re.sub(r"^(my |the )?(file |folder )?", "", key)
+    try:
+        if key in ("vs code", "vscode", "visual studio code"):
+            vscode = shutil.which("code")
+            if vscode:
+                subprocess.Popen([vscode])
+            else:
+                print("VS Code not found.")
+            return
+        if key in APPS:
+            speak("Opening " + key)
+            os.startfile(APPS[key])
+            return
+        print("Searching for", key, "...")
+        matches = find_items(key)[:5]
+        if not matches:
+            print("Nothing found with that name.")
+            speak("I could not find " + key)
+            return
+        choice = matches[0]
+        if len(matches) > 1:
+            for number, path in enumerate(matches, 1):
+                print(number, path)
+            speak("I found more than one. Type the number.")
+            picked = input("Number (Enter to cancel): ").strip()
+            if picked not in [str(n) for n in range(1, len(matches) + 1)]:
+                return
+            choice = matches[int(picked) - 1]
+        speak("Opening " + os.path.basename(choice))
+        open_path(choice)
+    except OSError as e:
+        print("Could not open it:", e)
 
 
 def run(text):
@@ -94,9 +209,10 @@ def run(text):
 
     if not action:
         return True
-    elif action == "open" and rest.lower() in APPS:
-        speak("Opening " + rest)
-        os.startfile(APPS[rest.lower()])
+    elif action == "open" and rest:
+        open_item(rest)
+    elif action == "make" and rest.lower().startswith("notes on "):
+        make_notes(rest[len("notes on "):])
     elif action == "code" and rest:
         code(rest)
     elif action == "play" and rest:
