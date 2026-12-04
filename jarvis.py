@@ -1,4 +1,4 @@
-import os, re, shutil, subprocess, time, webbrowser
+import os, re, shutil, subprocess, sys, time, webbrowser
 from urllib.parse import quote_plus
 
 import sounddevice as sd
@@ -41,10 +41,11 @@ def speak(text):
     voice.stdin.close()
 
 
-def listen(seconds=5):
+def listen(seconds=5, quiet=False):
     stop_speaking()
     try:
-        print("Listening...")
+        if not quiet:
+            print("Listening...")
         data = sd.rec(int(seconds * 16000), samplerate=16000,
                       channels=1, dtype="int16")
         sd.wait()
@@ -53,7 +54,8 @@ def listen(seconds=5):
         print("You said:", text)
         return text
     except sr.UnknownValueError:
-        print("I didn't catch that.")
+        if not quiet:
+            print("I didn't catch that.")
     except Exception as e:
         print("Mic error:", e)
     return ""
@@ -86,15 +88,12 @@ def code(name):
         os.startfile(path)
 
 
-while True:
-    text = input("You (Enter to speak): ").strip()
-    if not text:
-        text = listen()
+def run(text):
     action, _, rest = text.partition(" ")
     action = action.lower()
 
     if not action:
-        continue
+        return True
     elif action == "open" and rest.lower() in APPS:
         speak("Opening " + rest)
         os.startfile(APPS[rest.lower()])
@@ -112,6 +111,49 @@ while True:
         stop_speaking()
     elif action == "exit":
         stop_speaking()
-        break
+        return False
     else:
         ask(text)
+    return True
+
+
+def wait_for_speech():
+    # Don't listen while Jarvis is talking, or it will hear itself
+    if voice:
+        voice.wait()
+
+
+def wake_mode():
+    print('Say "Jarvis" and then your command. Press Ctrl+C to quit.')
+    while True:
+        wait_for_speech()
+        heard = listen(4, quiet=True)
+        match = re.search(r"\bjarvis\b[,.!?]?\s*(.*)", heard, re.IGNORECASE)
+        if not match:
+            continue
+        command = match.group(1).strip()
+        if not command:
+            speak("Yes?")
+            wait_for_speech()
+            command = listen(6)
+        if not run(command):
+            break
+
+
+def typing_mode():
+    while True:
+        text = input("You (Enter to speak): ").strip()
+        if not text:
+            text = listen()
+        if not run(text):
+            break
+
+
+try:
+    if "wake" in sys.argv:
+        wake_mode()
+    else:
+        typing_mode()
+except KeyboardInterrupt:
+    stop_speaking()
+    print("\nGoodbye!")
